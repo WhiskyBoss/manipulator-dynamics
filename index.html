@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>機械臂動力學 Manipulator Dynamics — Lagrangian 與遞迴 Newton–Euler</title>
+<style>
+:root{--bg:#0d1220;--panel:#161e33;--panel2:#1c2742;--ink:#e8ecf6;--mut:#9aa7c4;--acc:#ffb454;--acc2:#4cc9f0;--good:#52e6a8;--bad:#ff6b81;--line:#2b3857}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#23355e,transparent),var(--bg);color:var(--ink)}
+header{padding:22px 18px 8px;max-width:1180px;margin:auto}
+h1{margin:0;font-size:clamp(24px,4.5vw,38px);letter-spacing:.02em}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.14em;text-transform:uppercase}
+.sub{color:var(--mut);line-height:1.65;max-width:860px}
+.wrap{max-width:1180px;margin:auto;padding:12px 18px 30px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){.wrap{grid-template-columns:1.55fr 1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 12px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 10px;font-size:17px}.card h2 small{color:var(--mut);font-weight:400}
+canvas{width:100%;height:auto;display:block;background:#0a0f1d;border:1px solid var(--line);border-radius:12px}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+button{background:#24335a;color:var(--ink);border:1px solid #3a4d80;border-radius:10px;padding:9px 14px;font-size:14px;cursor:pointer}
+button:hover{background:#2d4070}button.primary{background:var(--acc);color:#231600;border-color:var(--acc);font-weight:700}
+button.on{background:var(--acc2);color:#04222e;border-color:var(--acc2);font-weight:700}
+select{background:#0f1730;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#0f1730;border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600}
+.eq{font-family:ui-monospace,Menlo,monospace;background:#0a0f1d;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;overflow-x:auto;white-space:nowrap}
+.note{color:var(--mut);font-size:13px;line-height:1.7}.hl{color:var(--acc)}.hl2{color:var(--acc2)}.ok{color:var(--good)}.warn{color:var(--bad)}
+footer{max-width:1180px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:12.5px;line-height:1.7}
+.badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--mut);margin-right:6px}
+</style>
+</head>
+<body>
+<header>
+<h1><span class="en">Manipulator Dynamics · Computed Torque Control</span>機械臂動力學實驗室</h1>
+<p class="sub">二連桿平面機械臂的完整剛體動力學：由 Lagrangian 推得質量矩陣 <b>M(q)</b>、Coriolis／離心項 <b>C(q,q̇)q̇</b> 與重力項 <b>G(q)</b>，
+再以<b>遞迴 Newton–Euler（RNE）</b>由外而內、由內而外遞迴獨立重算力矩，兩條路徑即時交叉驗證。計算力矩控制（computed torque）用模型把非線性系統線性化，追蹤正弦軌跡。</p>
+<span class="badge">教學模型</span><span class="badge">剛體 · 無摩擦 · 無馬達轉子慣量</span><span class="badge">角度自水平軸起算</span>
+</header>
+
+<div class="wrap">
+<section class="card">
+<h2>機械臂與末端軌跡 <small>實線＝實際，虛線圓＝期望末端位置，淡線＝軌跡歷史</small></h2>
+<canvas id="cv" width="720" height="520"></canvas>
+<div class="row">
+<button id="btnPlay" class="primary">▶ 開始模擬</button>
+<button id="btnReset">↺ 重置</button>
+<button id="btnDist">干擾力矩：關</button>
+<button id="btnPayload">末端負載 +2 kg：關</button>
+</div>
+<div class="grid" style="margin-top:14px">
+<div class="stat"><div class="k">追蹤誤差 RMS（rad）</div><div class="v" id="stErr">—</div></div>
+<div class="stat"><div class="k">最大 |τ|（N·m）</div><div class="v" id="stTau">—</div></div>
+<div class="stat"><div class="k">Lagrangian vs RNE 力矩差</div><div class="v" id="stRne">—</div></div>
+<div class="stat"><div class="k">總機械能 E = T + V（J）</div><div class="v" id="stE">—</div></div>
+</div>
+<h2 style="margin-top:18px">關節力矩 τ₁ / τ₂ 歷史（N·m）</h2>
+<canvas id="cvTau" width="720" height="180"></canvas>
+</section>
+
+<section>
+<div class="card">
+<h2>控制器與軌跡</h2>
+<label>比例增益 Kp <b id="vKp"></b></label><input type="range" id="inKp" min="1" max="400" step="1" value="100">
+<label>微分增益 Kd <b id="vKd"></b></label><input type="range" id="inKd" min="0" max="60" step="0.5" value="20">
+<label>軌跡振幅（rad） <b id="vAmp"></b></label><input type="range" id="inAmp" min="0.1" max="1.4" step="0.05" value="0.8">
+<label>軌跡頻率 ω（rad/s） <b id="vOm"></b></label><input type="range" id="inOm" min="0.2" max="3" step="0.1" value="1.0">
+<label>期望軌跡型態</label>
+<select id="inTraj"><option value="sine">雙關節正弦（相位差 90°）</option><option value="circle">末端圓形軌跡（逆運動學）</option><option value="hold">定點保持（重力補償測試）</option></select>
+<p class="note">計算力矩律：<span class="hl">τ = M(q)[ q̈<sub>d</sub> + Kd·ė + Kp·e ] + C(q,q̇)q̇ + G(q)</span>。
+模型完全正確時誤差動態化為 ë + Kd ė + Kp e = 0。打開「末端負載」但控制器不知道（模型失配），誤差會明顯變大；提高 Kp 可壓低但力矩更抖。</p>
+</div>
+
+<div class="card" style="margin-top:14px">
+<h2>連桿參數（真實物理模型）</h2>
+<label>連桿 1 長度 l₁（m） <b id="vL1"></b></label><input type="range" id="inL1" min="0.4" max="1.6" step="0.05" value="1.0">
+<label>連桿 2 長度 l₂（m） <b id="vL2"></b></label><input type="range" id="inL2" min="0.3" max="1.4" step="0.05" value="0.8">
+<label>質量 m₁（kg） <b id="vM1"></b></label><input type="range" id="inM1" min="0.5" max="8" step="0.1" value="3">
+<label>質量 m₂（kg） <b id="vM2"></b></label><input type="range" id="inM2" min="0.3" max="6" step="0.1" value="2">
+<label>重力 g（m/s²） <b id="vG"></b></label><input type="range" id="inG" min="0" max="20" step="0.1" value="9.81">
+<p class="note">質心假設在連桿中點（lc = l/2），轉動慣量 I = m·l²/12（均勻細桿，教學模型）。</p>
+</div>
+
+<div class="card" style="margin-top:14px">
+<h2>即時動力學分解 <small>τ = M(q)q̈ + C(q,q̇)q̇ + G(q)</small></h2>
+<div class="eq" id="eqM">M(q) = …</div>
+<table id="tblDyn"><thead><tr><th>項</th><th>關節 1</th><th>關節 2</th></tr></thead><tbody></tbody></table>
+<p class="note" id="rneNote"></p>
+</div>
+</section>
+</div>
+
+<footer>
+<p><b>模型說明（示意／教學模型）：</b>二連桿平面剛體、理想關節（無摩擦、無彈性、無齒隙）、質心在連桿中點。RNE 遞迴與 Lagrangian 解析式在本頁互相驗證；真實機械臂還需考慮馬達轉子慣量、傳動彈性與感測延遲，不可直接用於實機控制增益整定。</p>
+<p>免責聲明：本網站為非營利教育用途之互動教學工具，內容僅供學習與示範，不構成工程設計、產品安全或控制系統部署之專業建議。使用者應自行驗證所有計算結果；作者不對使用本工具所生之任何損失負責。</p>
+</footer>
+
+<script>
+"use strict";
+/* ============ 核心動力學（純函數，可測試） ============ */
+function defaultParams(){return{l1:1.0,l2:0.8,m1:3,m2:2,g:9.81,payload:0};}
+function derived(p){
+  var lc1=p.l1/2, lc2=p.l2/2;
+  var I1=p.m1*p.l1*p.l1/12, I2=p.m2*p.l2*p.l2/12;
+  /* payload: point mass at tip of link2 -> adds to a1,a2,a3 */
+  var mp=p.payload||0;
+  var a1=p.m1*lc1*lc1 + p.m2*(p.l1*p.l1+lc2*lc2) + I1+I2 + mp*(p.l1*p.l1+p.l2*p.l2);
+  var a2=(p.m2*lc2 + mp*p.l2)*p.l1;
+  var a3=p.m2*lc2*lc2 + I2 + mp*p.l2*p.l2;
+  return{lc1:lc1,lc2:lc2,I1:I1,I2:I2,a1:a1,a2:a2,a3:a3};
+}
+function massMatrix(q,p){var d=derived(p),c=Math.cos(q[1]);
+  return[[d.a1+2*d.a2*c, d.a3+d.a2*c],[d.a3+d.a2*c, d.a3]];}
+function coriolisVector(q,qd,p){var d=derived(p),h=d.a2*Math.sin(q[1]);
+  return[-h*(2*qd[0]*qd[1]+qd[1]*qd[1]), h*qd[0]*qd[0]];}
+function coriolisMatrix(q,qd,p){var d=derived(p),h=d.a2*Math.sin(q[1]);
+  return[[-h*qd[1],-h*(qd[0]+qd[1])],[h*qd[0],0]];}
+function gravityVector(q,p){var d=derived(p),mp=p.payload||0;
+  var g1=(p.m1*d.lc1+(p.m2+mp)*p.l1)*p.g*Math.cos(q[0]) + (p.m2*d.lc2+mp*p.l2)*p.g*Math.cos(q[0]+q[1]);
+  var g2=(p.m2*d.lc2+mp*p.l2)*p.g*Math.cos(q[0]+q[1]);
+  return[g1,g2];}
+function inverseDynamics(q,qd,qdd,p){
+  var M=massMatrix(q,p),C=coriolisVector(q,qd,p),G=gravityVector(q,p);
+  return[M[0][0]*qdd[0]+M[0][1]*qdd[1]+C[0]+G[0],
+         M[1][0]*qdd[0]+M[1][1]*qdd[1]+C[1]+G[1]];}
+/* ---- 遞迴 Newton–Euler（RNE）：外推運動學 → 內推力/力矩 ----
+   平面版，基座加速度取 (0,+g) 以等效重力（標準技巧）。
+   links: [{l,lc,m,I}]，q/qd/qdd 為相對關節角。payload 為末端點質量。 */
+function rneInverseDynamics(q,qd,qdd,p){
+  var d=derived(p);
+  var links=[{l:p.l1,lc:d.lc1,m:p.m1,I:d.I1},{l:p.l2,lc:d.lc2,m:p.m2,I:d.I2}];
+  var n=2, th=[],om=[],al=[],jp=[[0,0]],ja=[[0,p.g]]; /* jp: joint positions, ja: joint accelerations */
+  var i;
+  for(i=0;i<n;i++){
+    th[i]=(i?th[i-1]:0)+q[i];
+    om[i]=(i?om[i-1]:0)+qd[i];
+    al[i]=(i?al[i-1]:0)+qdd[i];
+  }
+  var com=[],coma=[],F=[];
+  for(i=0;i<n;i++){
+    var dir=[Math.cos(th[i]),Math.sin(th[i])];
+    var r=[links[i].lc*dir[0],links[i].lc*dir[1]];
+    com[i]=[jp[i][0]+r[0],jp[i][1]+r[1]];
+    /* a_com = a_joint + alpha x r - omega^2 r ; alpha x r = alpha*(-r_y, r_x) */
+    coma[i]=[ja[i][0]-al[i]*r[1]-om[i]*om[i]*r[0],
+             ja[i][1]+al[i]*r[0]-om[i]*om[i]*r[1]];
+    F[i]=[links[i].m*coma[i][0],links[i].m*coma[i][1]];
+    var rl=[links[i].l*dir[0],links[i].l*dir[1]];
+    jp[i+1]=[jp[i][0]+rl[0],jp[i][1]+rl[1]];
+    ja[i+1]=[ja[i][0]-al[i]*rl[1]-om[i]*om[i]*rl[0],
+             ja[i][1]+al[i]*rl[0]-om[i]*om[i]*rl[1]];
+  }
+  /* payload point mass at tip */
+  var mp=p.payload||0;
+  var fNext=[mp*ja[n][0],mp*ja[n][1]], tauNext=0, tau=[0,0];
+  for(i=n-1;i>=0;i--){
+    var dirI=[Math.cos(th[i]),Math.sin(th[i])];
+    var rc=[links[i].lc*dirI[0],links[i].lc*dirI[1]];
+    var rlI=[links[i].l*dirI[0],links[i].l*dirI[1]];
+    var cross=function(a,b){return a[0]*b[1]-a[1]*b[0];};
+    tau[i]=links[i].I*al[i]+cross(rc,F[i])+cross(rlI,fNext)+tauNext;
+    fNext=[F[i][0]+fNext[0],F[i][1]+fNext[1]];
+    tauNext=tau[i];
+  }
+  return tau;
+}
+function forwardDynamics(q,qd,tau,p){
+  var M=massMatrix(q,p),C=coriolisVector(q,qd,p),G=gravityVector(q,p);
+  var rhs=[tau[0]-C[0]-G[0],tau[1]-C[1]-G[1]];
+  var det=M[0][0]*M[1][1]-M[0][1]*M[1][0];
+  return[( M[1][1]*rhs[0]-M[0][1]*rhs[1])/det,
+         (-M[1][0]*rhs[0]+M[0][0]*rhs[1])/det];
+}
+function fk(q,p){var x1=p.l1*Math.cos(q[0]),y1=p.l1*Math.sin(q[0]);
+  return{elbow:[x1,y1],tip:[x1+p.l2*Math.cos(q[0]+q[1]),y1+p.l2*Math.sin(q[0]+q[1])]};}
+function ik(x,y,p){var r2=x*x+y*y;
+  var c=(r2-p.l1*p.l1-p.l2*p.l2)/(2*p.l1*p.l2);
+  c=Math.max(-1,Math.min(1,c));
+  var q2=-Math.acos(c); /* elbow-down branch */
+  var q1=Math.atan2(y,x)-Math.atan2(p.l2*Math.sin(q2),p.l1+p.l2*Math.cos(q2));
+  return[q1,q2];}
+function kineticEnergy(q,qd,p){var M=massMatrix(q,p);
+  return 0.5*(qd[0]*(M[0][0]*qd[0]+M[0][1]*qd[1])+qd[1]*(M[1][0]*qd[0]+M[1][1]*qd[1]));}
+function potentialEnergy(q,p){var d=derived(p),mp=p.payload||0;
+  return p.g*((p.m1*d.lc1+(p.m2+mp)*p.l1)*Math.sin(q[0])+(p.m2*d.lc2+mp*p.l2)*Math.sin(q[0]+q[1]));}
+/* desired trajectory */
+function desired(t,opt,p){
+  var A=opt.amp,w=opt.omega;
+  if(opt.type==="hold"){return{q:[0.9,-1.2],qd:[0,0],qdd:[0,0]};}
+  if(opt.type==="circle"){
+    var R=0.35*Math.min(p.l1+p.l2,1.8),cx=0.55*(p.l1+p.l2)*0.8,cy=0.25;
+    var eps=1e-3;
+    function qAt(tt){return ik(cx+R*Math.cos(w*tt),cy+R*Math.sin(w*tt),p);}
+    var q=qAt(t),qp=qAt(t+eps),qm=qAt(t-eps);
+    return{q:q,qd:[(qp[0]-qm[0])/(2*eps),(qp[1]-qm[1])/(2*eps)],
+           qdd:[(qp[0]-2*q[0]+qm[0])/(eps*eps),(qp[1]-2*q[1]+qm[1])/(eps*eps)]};
+  }
+  return{q:[0.6+A*Math.sin(w*t),-0.9+A*Math.sin(w*t+Math.PI/2)],
+         qd:[A*w*Math.cos(w*t),A*w*Math.cos(w*t+Math.PI/2)],
+         qdd:[-A*w*w*Math.sin(w*t),-A*w*w*Math.sin(w*t+Math.PI/2)]};}
+/* simulate computed-torque control; modelParams = controller's belief,
+   plantParams = true plant (payload mismatch). disturbance fn optional. */
+function simulate(opts){
+  var o=Object.assign({T:6,dt:0.001,Kp:100,Kd:20,amp:0.8,omega:1,type:"sine",
+    plant:defaultParams(),model:null,disturbance:0,q0:null},opts||{});
+  if(!o.model)o.model=Object.assign({},o.plant,{payload:0});
+  var des0=desired(0,o,o.plant);
+  var q=o.q0?o.q0.slice():[des0.q[0]+0.35,des0.q[1]-0.3],qd=[0,0];
+  var err2=0,cnt=0,maxTau=0,hist=[];
+  var steps=Math.round(o.T/o.dt);
+  for(var s=0;s<=steps;s++){
+    var t=s*o.dt,des=desired(t,o,o.plant);
+    var e=[des.q[0]-q[0],des.q[1]-q[1]],ed=[des.qd[0]-qd[0],des.qd[1]-qd[1]];
+    var qddCmd=[des.qdd[0]+o.Kd*ed[0]+o.Kp*e[0],des.qdd[1]+o.Kd*ed[1]+o.Kp*e[1]];
+    var tau=inverseDynamics(q,qd,qddCmd,o.model);
+    var tauPlant=[tau[0],tau[1]];
+    if(o.disturbance)tauPlant[0]+=o.disturbance*Math.sin(2.3*t);
+    var qdd=forwardDynamics(q,qd,tauPlant,o.plant);
+    err2+=e[0]*e[0]+e[1]*e[1];cnt++;
+    maxTau=Math.max(maxTau,Math.abs(tau[0]),Math.abs(tau[1]));
+    if(s%10===0)hist.push({t:t,q:q.slice(),qd:qd.slice(),tau:tau.slice(),e:e.slice(),des:des.q.slice()});
+    qd=[qd[0]+qdd[0]*o.dt,qd[1]+qdd[1]*o.dt];
+    q=[q[0]+qd[0]*o.dt,q[1]+qd[1]*o.dt];
+  }
+  return{rmsErr:Math.sqrt(err2/cnt),maxTau:maxTau,hist:hist,finalQ:q};}
+/* free swing (tau=0) for energy conservation check */
+function freeSwing(q0,qd0,T,dt,p){
+  var q=q0.slice(),qd=qd0.slice(),E0=kineticEnergy(q,qd,p)+potentialEnergy(q,p),maxDev=0;
+  var steps=Math.round(T/dt);
+  for(var s=0;s<steps;s++){
+    /* RK4 on state [q,qd] */
+    function deriv(qq,vv){return[vv,forwardDynamics(qq,vv,[0,0],p)];}
+    var k1=deriv(q,qd);
+    var k2=deriv([q[0]+k1[0][0]*dt/2,q[1]+k1[0][1]*dt/2],[qd[0]+k1[1][0]*dt/2,qd[1]+k1[1][1]*dt/2]);
+    var k3=deriv([q[0]+k2[0][0]*dt/2,q[1]+k2[0][1]*dt/2],[qd[0]+k2[1][0]*dt/2,qd[1]+k2[1][1]*dt/2]);
+    var k4=deriv([q[0]+k3[0][0]*dt,q[1]+k3[0][1]*dt],[qd[0]+k3[1][0]*dt,qd[1]+k3[1][1]*dt]);
+    for(var i=0;i<2;i++){
+      q[i]+=dt/6*(k1[0][i]+2*k2[0][i]+2*k3[0][i]+k4[0][i]);
+      qd[i]+=dt/6*(k1[1][i]+2*k2[1][i]+2*k3[1][i]+k4[1][i]);
+    }
+    var E=kineticEnergy(q,qd,p)+potentialEnergy(q,p);
+    maxDev=Math.max(maxDev,Math.abs(E-E0));
+  }
+  return{q:q,qd:qd,E0:E0,maxDev:maxDev};
+}
+
+window.__app={defaultParams:defaultParams,derived:derived,massMatrix:massMatrix,
+  coriolisVector:coriolisVector,coriolisMatrix:coriolisMatrix,gravityVector:gravityVector,
+  inverseDynamics:inverseDynamics,rneInverseDynamics:rneInverseDynamics,
+  forwardDynamics:forwardDynamics,fk:fk,ik:ik,kineticEnergy:kineticEnergy,
+  potentialEnergy:potentialEnergy,desired:desired,simulate:simulate,freeSwing:freeSwing};
+
+/* ============ UI ============ */
+var $=function(id){return document.getElementById(id);};
+var state={playing:false,t:0,q:[0.95,-1.2],qd:[0,0],dist:false,payload:false,
+  trail:[],tauHist:[],err2:0,cnt:0,maxTau:0,lastTau:[0,0],lastQdd:[0,0]};
+function readParams(){return{l1:+$("inL1").value,l2:+$("inL2").value,m1:+$("inM1").value,
+  m2:+$("inM2").value,g:+$("inG").value,payload:state.payload?2:0};}
+function readOpt(){return{Kp:+$("inKp").value,Kd:+$("inKd").value,amp:+$("inAmp").value,
+  omega:+$("inOm").value,type:$("inTraj").value};}
+function fmt(x,n){return (x>=0?"":"−")+Math.abs(x).toFixed(n==null?3:n);}
+function syncLabels(){
+  $("vKp").textContent=$("inKp").value;$("vKd").textContent=$("inKd").value;
+  $("vAmp").textContent=(+$("inAmp").value).toFixed(2);$("vOm").textContent=(+$("inOm").value).toFixed(1);
+  $("vL1").textContent=(+$("inL1").value).toFixed(2);$("vL2").textContent=(+$("inL2").value).toFixed(2);
+  $("vM1").textContent=(+$("inM1").value).toFixed(1);$("vM2").textContent=(+$("inM2").value).toFixed(1);
+  $("vG").textContent=(+$("inG").value).toFixed(2);
+}
+function reset(){var p=readParams(),o=readOpt(),d=desired(0,o,p);
+  state.t=0;state.q=[d.q[0]+0.35,d.q[1]-0.3];state.qd=[0,0];
+  state.trail=[];state.tauHist=[];state.err2=0;state.cnt=0;state.maxTau=0;draw();}
+function step(dt){
+  var p=readParams(),o=readOpt();
+  var model=Object.assign({},p,{payload:0}); /* controller unaware of payload */
+  var sub=10,h=dt/sub;
+  for(var s=0;s<sub;s++){
+    var des=desired(state.t,o,p);
+    var e=[des.q[0]-state.q[0],des.q[1]-state.q[1]];
+    var ed=[des.qd[0]-state.qd[0],des.qd[1]-state.qd[1]];
+    var qddCmd=[des.qdd[0]+o.Kd*ed[0]+o.Kp*e[0],des.qdd[1]+o.Kd*ed[1]+o.Kp*e[1]];
+    var tau=inverseDynamics(state.q,state.qd,qddCmd,model);
+    var tp=[tau[0]+(state.dist?6*Math.sin(2.3*state.t):0),tau[1]];
+    var qdd=forwardDynamics(state.q,state.qd,tp,p);
+    state.qd=[state.qd[0]+qdd[0]*h,state.qd[1]+qdd[1]*h];
+    state.q=[state.q[0]+state.qd[0]*h,state.q[1]+state.qd[1]*h];
+    state.t+=h;state.lastTau=tau;state.lastQdd=qdd;
+    state.err2+=e[0]*e[0]+e[1]*e[1];state.cnt++;
+    state.maxTau=Math.max(state.maxTau,Math.abs(tau[0]),Math.abs(tau[1]));
+  }
+  var tip=fk(state.q,p).tip;state.trail.push(tip);
+  if(state.trail.length>400)state.trail.shift();
+  state.tauHist.push(state.lastTau.slice());
+  if(state.tauHist.length>300)state.tauHist.shift();
+}
+function draw(){
+  var p=readParams(),o=readOpt();
+  var cv=$("cv");if(!cv)return;
+  var ctx=cv.getContext&&cv.getContext("2d");
+  var des=desired(state.t,o,p);
+  /* stats + table (also useful headless) */
+  $("stErr").textContent=state.cnt?fmt(Math.sqrt(state.err2/state.cnt),4):"—";
+  $("stTau").textContent=state.cnt?fmt(state.maxTau,1):"—";
+  var tauLag=inverseDynamics(state.q,state.qd,state.lastQdd,p);
+  var tauRne=rneInverseDynamics(state.q,state.qd,state.lastQdd,p);
+  var diff=Math.max(Math.abs(tauLag[0]-tauRne[0]),Math.abs(tauLag[1]-tauRne[1]));
+  $("stRne").textContent=diff.toExponential(1);
+  $("stE").textContent=fmt(kineticEnergy(state.q,state.qd,p)+potentialEnergy(state.q,p),2);
+  var M=massMatrix(state.q,p),C=coriolisVector(state.q,state.qd,p),G=gravityVector(state.q,p);
+  $("eqM").textContent="M(q) = [["+fmt(M[0][0],3)+", "+fmt(M[0][1],3)+"], ["+fmt(M[1][0],3)+", "+fmt(M[1][1],3)+"]] kg·m²   q = ["+fmt(state.q[0],2)+", "+fmt(state.q[1],2)+"] rad";
+  var mq=[M[0][0]*state.lastQdd[0]+M[0][1]*state.lastQdd[1],M[1][0]*state.lastQdd[0]+M[1][1]*state.lastQdd[1]];
+  var rows=[["M(q)q̈ 慣性",mq],["C(q,q̇)q̇ Coriolis/離心",C],["G(q) 重力",G],
+            ["τ 合計（Lagrangian）",tauLag],["τ（RNE 遞迴）",tauRne]];
+  $("tblDyn").querySelector("tbody").innerHTML=rows.map(function(r){
+    return "<tr><td>"+r[0]+"</td><td>"+fmt(r[1][0],2)+"</td><td>"+fmt(r[1][1],2)+"</td></tr>";}).join("");
+  $("rneNote").innerHTML="兩法最大差 <span class='ok'>"+diff.toExponential(2)+" N·m</span>（浮點誤差等級）——RNE 外推加速度、內推力矩，與 Lagrangian 解析式等價；RNE 對 n 連桿為 O(n)，解析式則隨 n 爆炸。";
+  if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var reach=p.l1+p.l2,sc=Math.min(W,H)*0.42/reach,cx=W/2,cy=H*0.56;
+  function X(pt){return[cx+pt[0]*sc,cy-pt[1]*sc];}
+  ctx.strokeStyle="#22304f";ctx.lineWidth=1;
+  for(var gx=-2;gx<=2;gx+=0.5){var a=X([gx,-2]),b=X([gx,2]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    var c=X([-2,gx]),d2=X([2,gx]);ctx.beginPath();ctx.moveTo(c[0],c[1]);ctx.lineTo(d2[0],d2[1]);ctx.stroke();}
+  ctx.strokeStyle="#3a4d80";ctx.setLineDash([4,5]);ctx.beginPath();ctx.arc(cx,cy,reach*sc,0,7);ctx.stroke();ctx.setLineDash([]);
+  if(state.trail.length>1){ctx.strokeStyle="rgba(76,201,240,.45)";ctx.lineWidth=2;ctx.beginPath();
+    state.trail.forEach(function(pt,i){var s=X(pt);i?ctx.lineTo(s[0],s[1]):ctx.moveTo(s[0],s[1]);});ctx.stroke();}
+  var f=fk(state.q,p),fd=fk(des.q,p);
+  var base=X([0,0]),elb=X(f.elbow),tip=X(f.tip),dt2=X(fd.tip);
+  ctx.strokeStyle="#ffb454";ctx.setLineDash([5,4]);ctx.lineWidth=2;ctx.beginPath();ctx.arc(dt2[0],dt2[1],11,0,7);ctx.stroke();ctx.setLineDash([]);
+  ctx.lineCap="round";
+  ctx.strokeStyle="#4cc9f0";ctx.lineWidth=17;ctx.beginPath();ctx.moveTo(base[0],base[1]);ctx.lineTo(elb[0],elb[1]);ctx.stroke();
+  ctx.strokeStyle="#ffb454";ctx.lineWidth=13;ctx.beginPath();ctx.moveTo(elb[0],elb[1]);ctx.lineTo(tip[0],tip[1]);ctx.stroke();
+  [[base,"#e8ecf6",11],[elb,"#e8ecf6",9],[tip,"#52e6a8",8]].forEach(function(j){
+    ctx.fillStyle=j[1];ctx.beginPath();ctx.arc(j[0][0],j[0][1],j[2],0,7);ctx.fill();
+    ctx.fillStyle="#0d1220";ctx.beginPath();ctx.arc(j[0][0],j[0][1],3.5,0,7);ctx.fill();});
+  if(state.payload){ctx.fillStyle="#ff6b81";ctx.fillRect(tip[0]-10,tip[1]+8,20,20);
+    ctx.fillStyle="#fff";ctx.font="11px sans-serif";ctx.fillText("2kg",tip[0]-10,tip[1]+42);}
+  ctx.fillStyle="#9aa7c4";ctx.font="13px sans-serif";
+  ctx.fillText("t = "+state.t.toFixed(2)+" s   q₁="+fmt(state.q[0],2)+"  q₂="+fmt(state.q[1],2),14,22);
+  /* torque chart */
+  var c2=$("cvTau"),x2=c2&&c2.getContext&&c2.getContext("2d");if(!x2)return;
+  x2.clearRect(0,0,c2.width,c2.height);
+  var mx=10;state.tauHist.forEach(function(t){mx=Math.max(mx,Math.abs(t[0]),Math.abs(t[1]));});
+  x2.strokeStyle="#2b3857";x2.beginPath();x2.moveTo(0,c2.height/2);x2.lineTo(c2.width,c2.height/2);x2.stroke();
+  ["#4cc9f0","#ffb454"].forEach(function(col,idx){
+    x2.strokeStyle=col;x2.lineWidth=2;x2.beginPath();
+    state.tauHist.forEach(function(t,i){var px=i/(299)*c2.width,py=c2.height/2-t[idx]/mx*(c2.height/2-8);
+      i?x2.lineTo(px,py):x2.moveTo(px,py);});x2.stroke();});
+  x2.fillStyle="#9aa7c4";x2.font="12px sans-serif";
+  x2.fillText("τ₁（藍） τ₂（橘）  ±"+mx.toFixed(0)+" N·m",10,16);
+}
+var raf=null,lastTs=null;
+function loop(ts){if(!state.playing)return;
+  if(lastTs!=null){var dt=Math.min(0.05,(ts-lastTs)/1000);step(dt);draw();}
+  lastTs=ts;raf=requestAnimationFrame(loop);}
+$("btnPlay").addEventListener("click",function(){
+  state.playing=!state.playing;this.textContent=state.playing?"⏸ 暫停":"▶ 開始模擬";
+  lastTs=null;if(state.playing)raf=requestAnimationFrame(loop);else if(raf)cancelAnimationFrame(raf);});
+$("btnReset").addEventListener("click",reset);
+$("btnDist").addEventListener("click",function(){state.dist=!state.dist;
+  this.textContent="干擾力矩："+(state.dist?"開（6 sin 2.3t）":"關");this.classList.toggle("on",state.dist);});
+$("btnPayload").addEventListener("click",function(){state.payload=!state.payload;
+  this.textContent="末端負載 +2 kg："+(state.payload?"開（控制器未知）":"關");this.classList.toggle("on",state.payload);draw();});
+["inKp","inKd","inAmp","inOm","inL1","inL2","inM1","inM2","inG"].forEach(function(id){
+  $(id).addEventListener("input",function(){syncLabels();draw();});});
+$("inTraj").addEventListener("change",reset);
+syncLabels();reset();
+</script>
+</body>
+</html>
